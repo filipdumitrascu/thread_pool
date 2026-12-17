@@ -1,35 +1,46 @@
-# Thread Pool implementation
-##### Contributor: Dumitrascu Filip-Teodor 333CA
+# thread_pool
 
-## Content
-1.[Thread Pool](#thread-pool)
+A thread pool in Java that runs read and write tasks on a shared in-memory database, solving the
+**readers-writers problem** in three ways: reader priority and two kinds of writer priority.
 
-2.[Operation](#operation)
+> The task executor, the database and the tests were provided as starter code; the thread pool
+> (`pool/`) and the synchronization strategies (`priority/`) are my implementation.
 
-3.[Priority](#priority)
+## The thread pool
 
-## Thread Pool
-A custom thread pool implementation with the `submit` and `shutdown` methods.
-In the `submit`, a new task is added in a BlockingQueue and in the `shutdown`
-all the threads started in the class constructor are cleaned. The intern class,
-`Worker`, implements the threads action while the thread pool is running.
+- A fixed number of **worker threads** is started once, in the constructor.
+- `submit` puts a task in a `LinkedBlockingQueue`, and the workers take tasks from it.
+- `shutdown` lets the workers finish every task already in the queue, then joins them.
 
-## Operation
-This is a class representing how the worker handles the task from the thread
-pool's task list. After operation, the result is applied to the database.
+## The readers-writers problem
 
-## Priority
-Depending on who has priority (the readers or the writers), the abstract class
-priority becomes the implementation for ReaderPriority or WriterPriority
-(with 2 implementation options). The 4 common methods, before and after
-read/write are implemented depending on the priority. 
+Many tasks read and write the same database entries at the same time. Several readers may share
+an entry, but a writer needs it alone. Every entry has its own locks, so tasks on different entries
+never wait for each other.
 
-## Conclusion
-From a performance point of view, the Thread Pool is more efficient because
-it starts a limited number of threads, chosen so that it takes no more time
-to create and clean them than it would take to serially execute the entire
-tasks. Also, the size of the database affects the run time. Threads are
-workers for multiple tasks and stop after the shutdown call and after they
-have finished all tasks in the queue. As for tests, several cases are covered
-to ensure a complete implementation. The type of priority used is influenced
-by the ratio of readers to writers.
+| Strategy | Who goes first | Built with |
+|---|---|---|
+| `ReaderPriority` | readers: new readers join while others are reading, so writers may wait | semaphores |
+| `Writer1Priority` | writers: once a writer is waiting, new readers are held back | semaphores |
+| `Writer2Priority` | writers, same policy as above | Java monitors (`synchronized`, `wait`, `notifyAll`) |
+
+Each strategy implements the same four hooks: before and after a read, before and after a write.
+The executor picks the strategy for a run.
+
+## What I observed
+
+- The pool beats creating one thread per task, since its threads are reused across many tasks.
+- Larger databases mean fewer tasks compete for the same entry, so runs get faster.
+- Reader priority suits read-heavy workloads and writer priority suits write-heavy ones; with
+  reader priority, writers can starve while readers keep arriving.
+
+## Possible improvements
+
+- Idle workers poll the queue in a loop, which keeps a core busy while there is no work; taking
+  tasks with the blocking `take()`, plus a stop signal for shutdown, would let them sleep instead.
+
+## Tests
+
+The tests in `src/test/java/org/apd/executor/ExecutorTests.java` run every strategy on several
+mixes of readers and writers, check that every result is consistent, and fail any run that takes
+too long.
